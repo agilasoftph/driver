@@ -17,6 +17,10 @@ export interface DriverProfile {
   createdAt: string;
 }
 
+export type ProfileSummary = Omit<DriverProfile, "apiKey" | "apiSecret" | "pin"> & {
+  hasPin: boolean;
+};
+
 export interface AuthState {
   siteUrl: string;
   apiKey: string;

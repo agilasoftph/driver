@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Switch, Alert, StatusBar } from "react-native";
+import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, Switch, Alert, StatusBar } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
@@ -22,9 +22,28 @@ export default function SettingsTab() {
   const isClocked = shiftCtx?.isClocked ?? false;
   const elapsedMs = shiftCtx?.elapsedMs ?? 0;
   const [showPinSetup, setShowPinSetup] = useState(false);
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
 
   const handleSetPin = () => {
-    Alert.alert("Set PIN", "PIN setup is available in profile settings.");
+    setNewPin("");
+    setConfirmPin("");
+    setShowPinSetup(true);
+  };
+
+  const handleCancelPin = () => {
+    setNewPin("");
+    setConfirmPin("");
+    setShowPinSetup(false);
+  };
+
+  const handleSavePin = async () => {
+    if (!activeProfile) return;
+    if (newPin.length < 4) { Alert.alert("Set PIN", "PIN must be at least 4 characters."); return; }
+    if (newPin !== confirmPin) { Alert.alert("Set PIN", "PINs do not match."); return; }
+    await updateProfilePin(activeProfile.id, newPin);
+    handleCancelPin();
+    Alert.alert("Set PIN", "PIN saved. It will be required to unlock this profile.");
   };
 
   const handleLock = () => { lockProfile(); router.replace("/profile-picker"); };
@@ -98,9 +117,23 @@ export default function SettingsTab() {
         <Text style={st.sectionTitle}>Account</Text>
         <View style={st.card}>
           <TouchableOpacity style={st.row} onPress={handleSetPin}>
-            <Text style={st.rowLabel}>Set PIN</Text>
+            <Text style={st.rowLabel}>{activeProfile?.pin ? "Change PIN" : "Set PIN"}</Text>
             <MaterialIcons name="chevron-right" size={20} color="#C7C7CC" />
           </TouchableOpacity>
+          {showPinSetup && (
+            <View style={st.pinSetup}>
+              <TextInput style={st.pinField} value={newPin} onChangeText={setNewPin} placeholder="New PIN" placeholderTextColor="#999" secureTextEntry keyboardType="number-pad" maxLength={6} />
+              <TextInput style={st.pinField} value={confirmPin} onChangeText={setConfirmPin} placeholder="Confirm PIN" placeholderTextColor="#999" secureTextEntry keyboardType="number-pad" maxLength={6} />
+              <View style={st.pinActions}>
+                <TouchableOpacity style={st.pinCancelBtn} onPress={handleCancelPin}>
+                  <Text style={st.pinCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={st.pinSaveBtn} onPress={handleSavePin}>
+                  <Text style={st.pinSaveText}>Save PIN</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
           <TouchableOpacity style={st.row} onPress={handleLock}>
             <Text style={st.rowLabel}>Lock Profile</Text>
             <MaterialIcons name="lock" size={20} color="#8E8E93" />
@@ -116,6 +149,13 @@ export default function SettingsTab() {
 }
 
 const st = StyleSheet.create({
+  pinSetup: { paddingVertical: 12, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#E5E5EA" },
+  pinField: { height: 44, backgroundColor: "#F5F5F7", borderRadius: 10, paddingHorizontal: 12, fontSize: 18, letterSpacing: 4, borderWidth: 1, borderColor: "#E5E5EA" },
+  pinActions: { flexDirection: "row", justifyContent: "flex-end", gap: 12 },
+  pinCancelBtn: { paddingVertical: 10, paddingHorizontal: 16 },
+  pinCancelText: { color: "#8E8E93", fontSize: 15, fontWeight: "600" },
+  pinSaveBtn: { backgroundColor: "#3478C6", paddingVertical: 10, paddingHorizontal: 16, borderRadius: 10 },
+  pinSaveText: { color: "#fff", fontSize: 15, fontWeight: "700" },
   container: { flex: 1, backgroundColor: "#F5F5F7" },
   header: { backgroundColor: "#3478C6", paddingHorizontal: 16, paddingBottom: 16 },
   headerTitle: { fontSize: 22, fontWeight: "700", color: "#fff" },

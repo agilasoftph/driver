@@ -1,17 +1,19 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { AuthState, DriverProfile } from "./types";
+import type { AuthState, DriverProfile, ProfileSummary } from "./types";
 import { configureFrappeApi } from "./frappe-api";
-import { getProfiles, saveProfiles, removeProfile as removeProfileFromStorage } from "./profile-manager";
+import { getProfiles, saveProfiles, removeProfile as removeProfileFromStorage, authenticateWithBiometric } from "./profile-manager";
 
 const ACTIVE_PROFILE_KEY = "active_profile_id";
 
 interface AuthContextValue {
   auth: AuthState | null;
   activeProfile: DriverProfile | null;
-  profiles: DriverProfile[];
+  profiles: ProfileSummary[];
   isUnlocked: boolean;
   unlockProfile: (profile: DriverProfile) => void;
+  unlockWithSecret: (id: string, secret: string) => Promise<boolean>;
+  unlockWithBiometric: (id: string) => Promise<boolean>;
   lockProfile: () => void;
   logout: () => void;
   reloadProfiles: () => Promise<void>;
@@ -24,14 +26,24 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function toSummary(profile: DriverProfile): ProfileSummary {
+  const { apiKey: _apiKey, apiSecret: _apiSecret, pin, ...rest } = profile;
+  return { ...rest, hasPin: !!pin };
+}
+
+async function loadStoredProfile(id: string): Promise<DriverProfile | null> {
+  const all = await getProfiles();
+  return all.find((p) => p.id === id) ?? null;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [profiles, setProfiles] = useState<DriverProfile[]>([]);
+  const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [activeProfile, setActiveProfile] = useState<DriverProfile | null>(null);
   const [isUnlocked, setIsUnlocked] = useState(false);
 
   const reloadProfiles = useCallback(async () => {
     const loaded = await getProfiles();
-    setProfiles(loaded);
+    setProfiles(loaded.map(toSummary));
   }, []);
 
   useEffect(() => { reloadProfiles(); }, [reloadProfiles]);
@@ -53,9 +65,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
   }, []);
 
+  // A profile with a PIN accepts only that PIN; one without a PIN accepts only its own API secret.
+  const unlockWithSecret = useCallback(async (id: string, secret: string) => {
+    const record = await loadStoredProfile(id);
+    if (!record || !secret) return false;
+    const expected = record.pin || record.apiSecret;
+    if (!expected || secret !== expected) return false;
+    unlockProfile(record);
+    return true;
+  }, [unlockProfile]);
+
+  const unlockWithBiometric = useCallback(async (id: string) => {
+    const record = await loadStoredProfile(id);
+    if (!record || !record.useBiometric) return false;
+    if (!(await authenticateWithBiometric())) return false;
+    unlockProfile(record);
+    return true;
+  }, [unlockProfile]);
+
   const lockProfile = useCallback(() => {
     setIsUnlocked(false);
     setActiveProfile(null);
+    configureFrappeApi("", "", "");
     AsyncStorage.removeItem(ACTIVE_PROFILE_KEY);
   }, []);
 
@@ -107,7 +138,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return (
     <AuthContext.Provider value={{
       auth, activeProfile, profiles, isUnlocked,
-      unlockProfile, lockProfile, logout, reloadProfiles,
+      unlockProfile, unlockWithSecret, unlockWithBiometric, lockProfile, logout, reloadProfiles,
       updateCredentials, signOut, updateProfilePin, updateProfileBiometric,
       removeProfile: removeProfileFn,
     }}>
