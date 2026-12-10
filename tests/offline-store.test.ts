@@ -39,6 +39,21 @@ vi.mock("expo-local-authentication", () => ({
   authenticateAsync: vi.fn(() => Promise.resolve({ success: false })),
 }));
 
+// Mock expo-secure-store
+const mockSecureStore: Record<string, string> = {};
+vi.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
+  getItemAsync: vi.fn((key: string) => Promise.resolve(mockSecureStore[key] ?? null)),
+  setItemAsync: vi.fn((key: string, value: string) => {
+    mockSecureStore[key] = value;
+    return Promise.resolve();
+  }),
+  deleteItemAsync: vi.fn((key: string) => {
+    delete mockSecureStore[key];
+    return Promise.resolve();
+  }),
+}));
+
 // Mock react-native
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },

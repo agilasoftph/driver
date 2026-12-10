@@ -2,19 +2,25 @@
  * Core type definitions for the Driver app.
  */
 
-export interface DriverProfile {
+/** Profile fields that are safe to persist in AsyncStorage. Never add secrets here. */
+export interface StoredDriverProfile {
   id: string;
   siteUrl: string;
-  apiKey: string;
-  apiSecret: string;
   userName: string;
   fullName: string;
   driverName: string;
   driverId: string;
   avatarColor: string;
-  pin?: string;
+  pinHash?: string;
+  pinSalt?: string;
   useBiometric?: boolean;
   createdAt: string;
+}
+
+/** A stored profile with its API credentials loaded from the secure store. */
+export interface DriverProfile extends StoredDriverProfile {
+  apiKey: string;
+  apiSecret: string;
 }
 
 export interface AuthState {

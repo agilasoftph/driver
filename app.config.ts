@@ -64,6 +64,7 @@ const config: ExpoConfig = {
     edgeToEdgeEnabled: true,
     predictiveBackGestureEnabled: false,
     package: env.androidPackage,
+    allowBackup: false,
     permissions: ["POST_NOTIFICATIONS"],
     intentFilters: [
       {
