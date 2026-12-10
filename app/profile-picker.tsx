@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useAuth } from "@/lib/auth-context";
 import { useSessionTimeout } from "@/lib/session-timeout";
-import { authenticateWithBiometric } from "@/lib/profile-manager";
+import { authenticateWithBiometric, hasCredentials } from "@/lib/profile-manager";
+import { verifyPin } from "@/lib/pin-hash";
 import type { DriverProfile } from "@/lib/types";
 
 export default function ProfilePickerScreen() {
@@ -20,17 +21,22 @@ export default function ProfilePickerScreen() {
   useEffect(() => { reloadProfiles(); }, [reloadProfiles]);
 
   const handleProfileTap = useCallback(async (profile: DriverProfile) => {
+    if (!hasCredentials(profile)) {
+      Alert.alert("Sign In Again", "This profile's API key and secret are not saved on this device. Please enter them again.");
+      router.push("/login");
+      return;
+    }
     if (profile.useBiometric) {
       const success = await authenticateWithBiometric();
       if (success) { unlockProfile(profile); resetTimer(); router.replace("/(tabs)"); return; }
     }
-    if (profile.pin) { setPinTarget(profile); setPinInput(""); setPinError(""); return; }
+    if (profile.pinHash) { setPinTarget(profile); setPinInput(""); setPinError(""); return; }
     unlockProfile(profile); resetTimer(); router.replace("/(tabs)");
   }, [unlockProfile, resetTimer, router]);
 
   const handlePinSubmit = useCallback(() => {
     if (!pinTarget) return;
-    if (pinInput === pinTarget.pin) {
+    if (verifyPin(pinInput, pinTarget.pinSalt, pinTarget.pinHash)) {
       unlockProfile(pinTarget); resetTimer(); setPinTarget(null); router.replace("/(tabs)");
     } else { setPinError("Incorrect PIN"); setPinInput(""); }
   }, [pinInput, pinTarget, unlockProfile, resetTimer, router]);

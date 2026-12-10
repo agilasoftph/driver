@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AuthState, DriverProfile } from "./types";
 import { configureFrappeApi } from "./frappe-api";
-import { getProfiles, saveProfiles, removeProfile as removeProfileFromStorage } from "./profile-manager";
+import { getProfiles, saveProfiles, setProfilePin, removeProfile as removeProfileFromStorage } from "./profile-manager";
 
 const ACTIVE_PROFILE_KEY = "active_profile_id";
 
@@ -83,10 +83,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [activeProfile, reloadProfiles]);
 
   const updateProfilePin = useCallback(async (id: string, pin: string) => {
-    const all = await getProfiles();
-    const idx = all.findIndex((p) => p.id === id);
-    if (idx >= 0) { all[idx].pin = pin; await saveProfiles(all); }
-    if (activeProfile?.id === id) setActiveProfile((prev) => prev ? { ...prev, pin } : prev);
+    const updated = await setProfilePin(id, pin);
+    if (updated && activeProfile?.id === id) {
+      setActiveProfile((prev) => prev ? { ...prev, pinHash: updated.pinHash, pinSalt: updated.pinSalt } : prev);
+    }
     await reloadProfiles();
   }, [activeProfile, reloadProfiles]);
 
