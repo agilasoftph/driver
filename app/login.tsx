@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityInd
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { configureFrappeApi, testConnection, getLinkedDriver } from "@/lib/frappe-api";
+import { createFrappeSession, testConnection, getLinkedDriver } from "@/lib/frappe-api";
 import { addProfile } from "@/lib/profile-manager";
 import { useAuth } from "@/lib/auth-context";
 
@@ -26,12 +26,12 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       const url = siteUrl.trim().replace(/\/+$/, "");
-      configureFrappeApi(url, apiKey.trim(), apiSecret.trim());
-      const { userName, fullName } = await testConnection();
+      const session = createFrappeSession(url, apiKey.trim(), apiSecret.trim());
+      const { userName, fullName } = await testConnection(session);
       let driverName = "";
       let driverId = "";
       try {
-        const linked = await getLinkedDriver(userName);
+        const linked = await getLinkedDriver(userName, session);
         driverName = linked.driverName || "";
         driverId = linked.driverId || "";
       } catch {

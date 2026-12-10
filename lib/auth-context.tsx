@@ -1,12 +1,12 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AuthState, DriverProfile } from "./types";
-import { configureFrappeApi } from "./frappe-api";
+import { configureFrappeApi, clearFrappeApi } from "./frappe-api";
 import { getProfiles, saveProfiles, removeProfile as removeProfileFromStorage } from "./profile-manager";
 
 const ACTIVE_PROFILE_KEY = "active_profile_id";
 
-interface AuthContextValue {
+export interface AuthContextValue {
   auth: AuthState | null;
   activeProfile: DriverProfile | null;
   profiles: DriverProfile[];
@@ -49,11 +49,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const unlockProfile = useCallback((profile: DriverProfile) => {
     setActiveProfile(profile);
     setIsUnlocked(true);
-    configureFrappeApi(profile.siteUrl, profile.apiKey, profile.apiSecret);
+    configureFrappeApi(profile.siteUrl, profile.apiKey, profile.apiSecret, profile.driverId);
     AsyncStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
   }, []);
 
   const lockProfile = useCallback(() => {
+    clearFrappeApi();
     setIsUnlocked(false);
     setActiveProfile(null);
     AsyncStorage.removeItem(ACTIVE_PROFILE_KEY);
@@ -78,7 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const idx = all.findIndex((p) => p.id === activeProfile.id);
     if (idx >= 0) { all[idx] = updated; await saveProfiles(all); }
     setActiveProfile(updated);
-    configureFrappeApi(siteUrl, apiKey, apiSecret);
+    configureFrappeApi(siteUrl, apiKey, apiSecret, activeProfile.driverId);
     await reloadProfiles();
   }, [activeProfile, reloadProfiles]);
 

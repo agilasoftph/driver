@@ -3,61 +3,99 @@
  */
 import type { RunSheet, RunSheetBundle, TransportLeg } from "./types";
 
-let _siteUrl = "";
-let _apiKey = "";
-let _apiSecret = "";
+export interface FrappeSession {
+  readonly siteUrl: string;
+  readonly apiKey: string;
+  readonly apiSecret: string;
+  /** Driver the session was unlocked for; empty for a session that may not list run sheets. */
+  readonly driverId: string;
+  revoked: boolean;
+}
 
-export function configureFrappeApi(siteUrl: string, apiKey: string, apiSecret: string) {
-  _siteUrl = siteUrl.replace(/\/+$/, "");
-  _apiKey = apiKey;
-  _apiSecret = apiSecret;
+let _session: FrappeSession | null = null;
+
+/** Builds a client that is not installed as the app-wide session (e.g. for testing credentials during login). */
+export function createFrappeSession(siteUrl: string, apiKey: string, apiSecret: string, driverId = ""): FrappeSession {
+  return { siteUrl: siteUrl.replace(/\/+$/, ""), apiKey, apiSecret, driverId, revoked: false };
+}
+
+export function configureFrappeApi(siteUrl: string, apiKey: string, apiSecret: string, driverId = "") {
+  clearFrappeApi();
+  _session = createFrappeSession(siteUrl, apiKey, apiSecret, driverId);
+}
+
+/** Revokes the app-wide session so requests already started with it cannot send or return data. */
+export function clearFrappeApi() {
+  if (_session) _session.revoked = true;
+  _session = null;
 }
 
 export function getFrappeConfig() {
-  return { siteUrl: _siteUrl, apiKey: _apiKey, apiSecret: _apiSecret };
+  return { siteUrl: _session?.siteUrl ?? "", apiKey: _session?.apiKey ?? "", apiSecret: _session?.apiSecret ?? "" };
 }
 
-function headers(): Record<string, string> {
-  return { Authorization: `token ${_apiKey}:${_apiSecret}`, "Content-Type": "application/json" };
+function currentSession(): FrappeSession {
+  const session = _session;
+  if (!session) throw new Error("Frappe API is not configured: no unlocked profile");
+  return session;
 }
 
-async function frappeGet<T>(endpoint: string, params?: Record<string, string>): Promise<T> {
-  const url = new URL(`${_siteUrl}${endpoint}`);
-  if (params) Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res = await fetch(url.toString(), { headers: headers() });
+function assertUsable(session: FrappeSession) {
+  if (session.revoked || !session.siteUrl || !session.apiKey || !session.apiSecret) {
+    throw new Error("Frappe API session is no longer active");
+  }
+}
+
+function authHeader(session: FrappeSession): string {
+  return `token ${session.apiKey}:${session.apiSecret}`;
+}
+
+async function frappeFetch(session: FrappeSession, url: string, init: RequestInit): Promise<any> {
+  assertUsable(session);
+  const res = await fetch(url, init);
+  assertUsable(session);
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
+  assertUsable(session);
+  return json;
+}
+
+function jsonHeaders(session: FrappeSession): Record<string, string> {
+  return { Authorization: authHeader(session), "Content-Type": "application/json" };
+}
+
+async function frappeGet<T>(session: FrappeSession, endpoint: string, params?: Record<string, string>): Promise<T> {
+  assertUsable(session);
+  const url = new URL(`${session.siteUrl}${endpoint}`);
+  if (params) Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  const json = await frappeFetch(session, url.toString(), { headers: jsonHeaders(session) });
   return json.data ?? json.message ?? json;
 }
 
-async function frappePut<T>(endpoint: string, body: any): Promise<T> {
-  const res = await fetch(`${_siteUrl}${endpoint}`, { method: "PUT", headers: headers(), body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
-  const json = await res.json();
+async function frappePut<T>(session: FrappeSession, endpoint: string, body: any): Promise<T> {
+  const json = await frappeFetch(session, `${session.siteUrl}${endpoint}`, { method: "PUT", headers: jsonHeaders(session), body: JSON.stringify(body) });
   return json.data ?? json;
 }
 
-async function frappePost<T>(endpoint: string, body: any): Promise<T> {
-  const res = await fetch(`${_siteUrl}${endpoint}`, { method: "POST", headers: headers(), body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
-  const json = await res.json();
+async function frappePost<T>(session: FrappeSession, endpoint: string, body: any): Promise<T> {
+  const json = await frappeFetch(session, `${session.siteUrl}${endpoint}`, { method: "POST", headers: jsonHeaders(session), body: JSON.stringify(body) });
   return json.data ?? json;
 }
 
-export async function testConnection(): Promise<{ userName: string; fullName: string }> {
-  const data = await frappeGet<any>("/api/method/frappe.auth.get_logged_user");
+export async function testConnection(session: FrappeSession = currentSession()): Promise<{ userName: string; fullName: string }> {
+  const data = await frappeGet<any>(session, "/api/method/frappe.auth.get_logged_user");
   const userName = typeof data === "string" ? data : data.name || data.message || "";
   let fullName = userName;
   try {
-    const userDoc = await frappeGet<any>(`/api/resource/User/${userName}`);
+    const userDoc = await frappeGet<any>(session, `/api/resource/User/${userName}`);
     fullName = userDoc?.full_name || userName;
   } catch { fullName = userName; }
   return { userName, fullName };
 }
 
-export async function getLinkedDriver(userName: string): Promise<{ driverName: string; driverId: string }> {
+export async function getLinkedDriver(userName: string, session?: FrappeSession): Promise<{ driverName: string; driverId: string }> {
   try {
-    const result = await frappeGet<any[]>("/api/resource/Driver", {
+    const result = await frappeGet<any[]>(session ?? currentSession(), "/api/resource/Driver", {
       filters: JSON.stringify([["user_id", "=", userName]]),
       fields: JSON.stringify(["name", "driver_name"]),
       limit_page_length: "1",
@@ -71,10 +109,13 @@ export async function getLinkedDriver(userName: string): Promise<{ driverName: s
 const runSheetFields = ["name", "status", "driver", "driver_name", "posting_date", "route", "vehicle", "modified"];
 
 export async function fetchRunSheets(driverId?: string): Promise<RunSheet[]> {
-  const filters: any[] = [];
-  if (driverId) filters.push(["driver", "=", driverId]);
-  const data = await frappeGet<any[]>("/api/resource/Transport Run Sheet", {
-    filters: JSON.stringify(filters),
+  const session = currentSession();
+  // Without a driver filter the ERP returns every run sheet the API key can see.
+  if (!driverId || driverId !== session.driverId) {
+    throw new Error("Run sheets can only be listed for the unlocked driver");
+  }
+  const data = await frappeGet<any[]>(session, "/api/resource/Transport Run Sheet", {
+    filters: JSON.stringify([["driver", "=", driverId]]),
     fields: JSON.stringify(runSheetFields),
     order_by: "posting_date desc, modified desc",
     limit_page_length: "100",
@@ -97,13 +138,14 @@ const legsFields = [
 ];
 
 export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle> {
-  const doc = await frappeGet<any>(`/api/resource/Transport Run Sheet/${name}`);
+  const session = currentSession();
+  const doc = await frappeGet<any>(session, `/api/resource/Transport Run Sheet/${name}`);
   const runSheet: RunSheet = {
     name: doc.name, status: doc.status || "Draft", driver: doc.driver || "",
     driver_name: doc.driver_name || "", posting_date: doc.posting_date || "",
     route: doc.route || "", vehicle: doc.vehicle || "", modified: doc.modified || "",
   };
-  const legsRaw = await frappeGet<any[]>("/api/resource/Transport Leg", {
+  const legsRaw = await frappeGet<any[]>(session, "/api/resource/Transport Leg", {
     filters: JSON.stringify([["parent", "=", name]]),
     fields: JSON.stringify(legsFields),
     order_by: "idx asc",
@@ -129,14 +171,15 @@ export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle>
 }
 
 export async function updateLegFields(legName: string, changes: Partial<TransportLeg>): Promise<void> {
-  await frappePut(`/api/resource/Transport Leg/${legName}`, changes);
+  await frappePut(currentSession(), `/api/resource/Transport Leg/${legName}`, changes);
 }
 
 export async function updateRunSheetStatus(name: string, status: string): Promise<void> {
-  await frappePut(`/api/resource/Transport Run Sheet/${name}`, { status });
+  await frappePut(currentSession(), `/api/resource/Transport Run Sheet/${name}`, { status });
 }
 
 export async function uploadFile(fileUri: string, doctype: string, docname: string, fieldname: string): Promise<string> {
+  const session = currentSession();
   const formData = new FormData();
   const filename = fileUri.split("/").pop() || "file.jpg";
   formData.append("file", { uri: fileUri, name: filename, type: "image/jpeg" } as any);
@@ -144,19 +187,17 @@ export async function uploadFile(fileUri: string, doctype: string, docname: stri
   formData.append("docname", docname);
   formData.append("fieldname", fieldname);
   formData.append("is_private", "1");
-  const res = await fetch(`${_siteUrl}/api/method/upload_file`, {
+  const json = await frappeFetch(session, `${session.siteUrl}/api/method/upload_file`, {
     method: "POST",
-    headers: { Authorization: `token ${_apiKey}:${_apiSecret}` },
+    headers: { Authorization: authHeader(session) },
     body: formData,
   });
-  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
-  const json = await res.json();
   return json.message?.file_url || "";
 }
 
 export async function pushLiveLocation(driverId: string, lat: number, lng: number, accuracy: number | null): Promise<void> {
   try {
-    await frappePost("/api/method/frappe.client.set_value", {
+    await frappePost(currentSession(), "/api/method/frappe.client.set_value", {
       doctype: "Driver", name: driverId, fieldname: "last_known_location",
       value: JSON.stringify({ latitude: lat, longitude: lng, accuracy, timestamp: new Date().toISOString() }),
     });
@@ -165,7 +206,7 @@ export async function pushLiveLocation(driverId: string, lat: number, lng: numbe
 
 export async function syncShiftEntry(driverId: string, clockIn: string, clockOut: string, totalMs: number): Promise<void> {
   try {
-    await frappePost("/api/resource/Driver Shift Log", {
+    await frappePost(currentSession(), "/api/resource/Driver Shift Log", {
       driver: driverId, clock_in: clockIn, clock_out: clockOut, total_hours: (totalMs / 3600000).toFixed(2),
     });
   } catch { /* best effort */ }
