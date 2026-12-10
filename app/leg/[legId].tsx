@@ -3,7 +3,8 @@ import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, Alert,
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { getCachedBundle, applyLocalChange, addPendingChange } from "@/lib/offline-store";
+import { findCachedLeg, applyLocalChange, addPendingChange } from "@/lib/offline-store";
+import { useAuth } from "@/lib/auth-context";
 import { updateLegFields } from "@/lib/frappe-api";
 import { useLocationCapture } from "@/hooks/use-location";
 import { useSync } from "@/lib/sync-context";
@@ -15,6 +16,7 @@ export default function LegDetailScreen() {
   const insets = useSafeAreaInsets();
   const { captureLocation, isCapturing } = useLocationCapture();
   const { refreshPendingCount } = useSync();
+  const { isUnlocked, getUnlockedSession, isSessionActive } = useAuth();
   const [bundle, setBundle] = useState<RunSheetBundle | null>(null);
   const [leg, setLeg] = useState<TransportLeg | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,18 +35,16 @@ export default function LegDetailScreen() {
   const [endDate, setEndDate] = useState("");
 
   const loadData = useCallback(async () => {
-    if (!legId) return;
-    // Find the leg in cached bundles
-    const keys = await (await import("@react-native-async-storage/async-storage")).default.getAllKeys();
-    for (const key of keys) {
-      if (!key.startsWith("offline_bundle_")) continue;
-      const raw = await (await import("@react-native-async-storage/async-storage")).default.getItem(key);
-      if (!raw) continue;
-      const b: RunSheetBundle = JSON.parse(raw);
-      const found = b.legs.find((l) => l.name === legId);
-      if (found) { setBundle(b); setLeg(found); initFields(found); break; }
-    }
-  }, [legId]);
+    const session = getUnlockedSession();
+    if (session === null || !legId) return;
+    const found = await findCachedLeg(legId, () => isSessionActive(session));
+    if (!found || !isSessionActive(session)) return;
+    setBundle(found.bundle); setLeg(found.leg); initFields(found.leg);
+  }, [legId, getUnlockedSession, isSessionActive]);
+
+  useEffect(() => {
+    if (!isUnlocked) { setBundle(null); setLeg(null); router.replace("/profile-picker"); }
+  }, [isUnlocked, router]);
 
   const initFields = (l: TransportLeg) => {
     setPickSignedBy(l.pick_signed_by || "");
@@ -59,7 +59,7 @@ export default function LegDetailScreen() {
     setEndDate(l.end_date || "");
   };
 
-  useEffect(() => { loadData().finally(() => setLoading(false)); }, [loadData]);
+  useEffect(() => { loadData().finally(() => setLoading(false)); }, [loadData, isUnlocked]);
 
   const handleCapturePickGps = useCallback(async () => {
     const coords = await captureLocation();
@@ -84,7 +84,7 @@ export default function LegDetailScreen() {
   };
 
   const handleSave = useCallback(async () => {
-    if (!leg || !bundle) return;
+    if (!leg || !bundle || getUnlockedSession() === null) return;
     setSaving(true);
     const changes: Partial<TransportLeg> = {
       pick_signed_by: pickSignedBy,
@@ -115,8 +115,9 @@ export default function LegDetailScreen() {
       await refreshPendingCount();
       Alert.alert("Saved Offline", "Changes will sync when online.");
     } finally { setSaving(false); }
-  }, [leg, bundle, pickSignedBy, dropSignedBy, pickNotes, dropNotes, pickLat, pickLng, dropLat, dropLng, startDate, endDate, refreshPendingCount]);
+  }, [leg, bundle, pickSignedBy, dropSignedBy, pickNotes, dropNotes, pickLat, pickLng, dropLat, dropLng, startDate, endDate, refreshPendingCount, getUnlockedSession]);
 
+  if (!isUnlocked) return null;
   if (loading) return <View style={st.center}><ActivityIndicator size="large" color="#3478C6" /></View>;
   if (!leg) return <View style={st.center}><Text>Leg not found</Text></View>;
 

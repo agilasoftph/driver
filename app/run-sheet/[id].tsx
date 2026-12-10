@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { getCachedBundle, refreshBundle, applyLocalStatusChange, addPendingStatusChange } from "@/lib/offline-store";
 import { updateRunSheetStatus } from "@/lib/frappe-api";
+import { useAuth } from "@/lib/auth-context";
 import { useCurrentJob } from "@/lib/current-job";
 import { useSync } from "@/lib/sync-context";
 import { StatusBadge } from "@/components/status-badge";
@@ -14,6 +15,7 @@ export default function RunSheetDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const { isUnlocked, getUnlockedSession, isSessionActive } = useAuth();
   const { currentJobId, setCurrentJob } = useCurrentJob();
   const { refreshPendingCount } = useSync();
   const [bundle, setBundle] = useState<RunSheetBundle | null>(null);
@@ -21,17 +23,26 @@ export default function RunSheetDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
-    if (!id) return;
+    const session = getUnlockedSession();
+    if (session === null || !id) return;
     const cached = await getCachedBundle(id);
+    if (!isSessionActive(session)) return;
     if (cached) setBundle(cached);
-    try { const fresh = await refreshBundle(id); setBundle(fresh); } catch { /* use cached */ }
-  }, [id]);
+    try {
+      const fresh = await refreshBundle(id);
+      if (isSessionActive(session)) setBundle(fresh);
+    } catch { /* use cached */ }
+  }, [id, getUnlockedSession, isSessionActive]);
 
-  useEffect(() => { loadData().finally(() => setLoading(false)); }, [loadData]);
+  useEffect(() => {
+    if (!isUnlocked) { setBundle(null); router.replace("/profile-picker"); }
+  }, [isUnlocked, router]);
+
+  useEffect(() => { loadData().finally(() => setLoading(false)); }, [loadData, isUnlocked]);
   const onRefresh = useCallback(async () => { setRefreshing(true); await loadData(); setRefreshing(false); }, [loadData]);
 
   const handleStatusChange = useCallback(async (newStatus: string) => {
-    if (!id) return;
+    if (!id || getUnlockedSession() === null) return;
     try {
       await updateRunSheetStatus(id, newStatus);
       await applyLocalStatusChange(id, newStatus);
@@ -42,7 +53,7 @@ export default function RunSheetDetailScreen() {
       await loadData();
       await refreshPendingCount();
     }
-  }, [id, loadData, refreshPendingCount]);
+  }, [id, loadData, refreshPendingCount, getUnlockedSession]);
 
   const renderLeg = ({ item }: { item: TransportLeg }) => {
     const isDone = item.status === "Completed" || item.status === "Done";
@@ -60,6 +71,8 @@ export default function RunSheetDetailScreen() {
   };
 
   const status = bundle?.doc.status || "Draft";
+
+  if (!isUnlocked) return null;
 
   return (
     <View style={st.container}>
