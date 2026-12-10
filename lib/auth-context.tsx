@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AuthState, DriverProfile } from "./types";
-import { configureFrappeApi } from "./frappe-api";
+import { clearFrappeApi, configureFrappeApi } from "./frappe-api";
 import { getProfiles, saveProfiles, removeProfile as removeProfileFromStorage } from "./profile-manager";
 
 const ACTIVE_PROFILE_KEY = "active_profile_id";
@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const lockProfile = useCallback(() => {
+    clearFrappeApi();
     setIsUnlocked(false);
     setActiveProfile(null);
     AsyncStorage.removeItem(ACTIVE_PROFILE_KEY);

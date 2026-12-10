@@ -13,32 +13,42 @@ export function configureFrappeApi(siteUrl: string, apiKey: string, apiSecret: s
   _apiSecret = apiSecret;
 }
 
+export function clearFrappeApi() {
+  _siteUrl = "";
+  _apiKey = "";
+  _apiSecret = "";
+}
+
 export function getFrappeConfig() {
   return { siteUrl: _siteUrl, apiKey: _apiKey, apiSecret: _apiSecret };
 }
 
-function headers(): Record<string, string> {
-  return { Authorization: `token ${_apiKey}:${_apiSecret}`, "Content-Type": "application/json" };
+function session(): { siteUrl: string; authorization: string } {
+  if (!_siteUrl || !_apiKey || !_apiSecret) throw new Error("Frappe API not configured: profile is locked");
+  return { siteUrl: _siteUrl, authorization: `token ${_apiKey}:${_apiSecret}` };
 }
 
 async function frappeGet<T>(endpoint: string, params?: Record<string, string>): Promise<T> {
-  const url = new URL(`${_siteUrl}${endpoint}`);
+  const { siteUrl, authorization } = session();
+  const url = new URL(`${siteUrl}${endpoint}`);
   if (params) Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res = await fetch(url.toString(), { headers: headers() });
+  const res = await fetch(url.toString(), { headers: { Authorization: authorization, "Content-Type": "application/json" } });
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
   return json.data ?? json.message ?? json;
 }
 
 async function frappePut<T>(endpoint: string, body: any): Promise<T> {
-  const res = await fetch(`${_siteUrl}${endpoint}`, { method: "PUT", headers: headers(), body: JSON.stringify(body) });
+  const { siteUrl, authorization } = session();
+  const res = await fetch(`${siteUrl}${endpoint}`, { method: "PUT", headers: { Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
   return json.data ?? json;
 }
 
 async function frappePost<T>(endpoint: string, body: any): Promise<T> {
-  const res = await fetch(`${_siteUrl}${endpoint}`, { method: "POST", headers: headers(), body: JSON.stringify(body) });
+  const { siteUrl, authorization } = session();
+  const res = await fetch(`${siteUrl}${endpoint}`, { method: "POST", headers: { Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
   return json.data ?? json;
@@ -137,6 +147,7 @@ export async function updateRunSheetStatus(name: string, status: string): Promis
 }
 
 export async function uploadFile(fileUri: string, doctype: string, docname: string, fieldname: string): Promise<string> {
+  const { siteUrl, authorization } = session();
   const formData = new FormData();
   const filename = fileUri.split("/").pop() || "file.jpg";
   formData.append("file", { uri: fileUri, name: filename, type: "image/jpeg" } as any);
@@ -144,9 +155,9 @@ export async function uploadFile(fileUri: string, doctype: string, docname: stri
   formData.append("docname", docname);
   formData.append("fieldname", fieldname);
   formData.append("is_private", "1");
-  const res = await fetch(`${_siteUrl}/api/method/upload_file`, {
+  const res = await fetch(`${siteUrl}/api/method/upload_file`, {
     method: "POST",
-    headers: { Authorization: `token ${_apiKey}:${_apiSecret}` },
+    headers: { Authorization: authorization },
     body: formData,
   });
   if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
