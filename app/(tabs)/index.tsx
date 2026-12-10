@@ -16,7 +16,7 @@ import type { RunSheetBundle, TransportLeg } from "@/lib/types";
 export default function CurrentJobTab() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { auth } = useAuth();
+  const { auth, isUnlocked, getUnlockedSession, isSessionActive } = useAuth();
   const { currentJobId, setCurrentJob } = useCurrentJob();
   const { refreshPendingCount } = useSync();
   const shiftLog = useShiftLog();
@@ -29,16 +29,23 @@ export default function CurrentJobTab() {
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
+    const session = getUnlockedSession();
+    if (session === null) return;
     if (!currentJobId) { setBundle(null); return; }
     const cached = await getCachedBundle(currentJobId);
+    if (!isSessionActive(session)) return;
     if (cached) setBundle(cached);
     try {
       const fresh = await refreshBundle(currentJobId);
-      setBundle(fresh);
+      if (isSessionActive(session)) setBundle(fresh);
     } catch { /* use cached */ }
-  }, [currentJobId]);
+  }, [currentJobId, getUnlockedSession, isSessionActive]);
 
-  useEffect(() => { setLoading(true); loadData().finally(() => setLoading(false)); }, [loadData]);
+  useEffect(() => {
+    if (!isUnlocked) { setBundle(null); router.replace("/profile-picker"); }
+  }, [isUnlocked, router]);
+
+  useEffect(() => { setLoading(true); loadData().finally(() => setLoading(false)); }, [loadData, isUnlocked]);
 
   const onRefresh = useCallback(async () => { setRefreshing(true); await loadData(); setRefreshing(false); }, [loadData]);
 
@@ -74,6 +81,8 @@ export default function CurrentJobTab() {
       </TouchableOpacity>
     );
   };
+
+  if (!isUnlocked) return null;
 
   return (
     <View style={st.container}>

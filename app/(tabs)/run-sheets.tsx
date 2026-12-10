@@ -15,7 +15,7 @@ const FILTERS = ["All", "Today", "This Week"];
 export default function RunSheetsTab() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { auth } = useAuth();
+  const { auth, isUnlocked, getUnlockedSession, isSessionActive } = useAuth();
   const { currentJobId, setCurrentJob } = useCurrentJob();
   const [sheets, setSheets] = useState<RunSheet[]>([]);
   const [loading, setLoading] = useState(false);
@@ -24,15 +24,22 @@ export default function RunSheetsTab() {
   const [filter, setFilter] = useState("All");
 
   const loadData = useCallback(async () => {
+    const session = getUnlockedSession();
+    if (session === null) return;
     const cached = await getCachedRunSheets();
+    if (!isSessionActive(session)) return;
     if (cached.length > 0) setSheets(cached);
     try {
       const fresh = await refreshRunSheets(auth?.driverId);
-      setSheets(fresh);
+      if (isSessionActive(session)) setSheets(fresh);
     } catch { /* use cached */ }
-  }, [auth?.driverId]);
+  }, [auth?.driverId, getUnlockedSession, isSessionActive]);
 
-  useEffect(() => { setLoading(true); loadData().finally(() => setLoading(false)); }, [loadData]);
+  useEffect(() => {
+    if (!isUnlocked) { setSheets([]); router.replace("/profile-picker"); }
+  }, [isUnlocked, router]);
+
+  useEffect(() => { setLoading(true); loadData().finally(() => setLoading(false)); }, [loadData, isUnlocked]);
 
   const onRefresh = useCallback(async () => { setRefreshing(true); await loadData(); setRefreshing(false); }, [loadData]);
 
@@ -72,6 +79,8 @@ export default function RunSheetsTab() {
       </TouchableOpacity>
     );
   };
+
+  if (!isUnlocked) return null;
 
   return (
     <View style={st.container}>
