@@ -1,10 +1,10 @@
 import "@/global.css";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, type ReactNode } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import "@/lib/_core/nativewind-pressable";
 import { ThemeProvider } from "@/lib/theme-provider";
 import {
@@ -15,16 +15,30 @@ import {
 } from "react-native-safe-area-context";
 import type { EdgeInsets, Metrics, Rect } from "react-native-safe-area-context";
 import { initManusRuntime, subscribeSafeAreaInsets } from "@/lib/_core/manus-runtime";
-import { AuthProvider } from "@/lib/auth-context";
+import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { SyncProvider } from "@/lib/sync-context";
 import { CurrentJobProvider } from "@/lib/current-job";
-import { SessionTimeoutProvider } from "@/lib/session-timeout";
+import { SessionTimeoutProvider, useSessionTimeout } from "@/lib/session-timeout";
 import { LiveLocationProvider } from "@/lib/live-location";
 import { GeofenceProvider } from "@/lib/geofence";
 import { ShiftLogProvider } from "@/lib/shift-log";
 
 const DEFAULT_WEB_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const DEFAULT_WEB_FRAME: Rect = { x: 0, y: 0, width: 0, height: 0 };
+
+function SessionActivityBoundary({ children }: { children: ReactNode }) {
+  const { isUnlocked } = useAuth();
+  const { resetTimer } = useSessionTimeout();
+  const onActivity = useCallback(() => {
+    if (isUnlocked) resetTimer();
+    return false;
+  }, [isUnlocked, resetTimer]);
+  return (
+    <View style={{ flex: 1 }} onStartShouldSetResponderCapture={onActivity}>
+      {children}
+    </View>
+  );
+}
 
 export default function RootLayout() {
   const initialInsets = initialWindowMetrics?.insets ?? DEFAULT_WEB_INSETS;
@@ -62,6 +76,7 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AuthProvider>
         <SessionTimeoutProvider>
+          <SessionActivityBoundary>
           <SyncProvider>
             <CurrentJobProvider>
               <LiveLocationProvider>
@@ -84,6 +99,7 @@ export default function RootLayout() {
               </LiveLocationProvider>
             </CurrentJobProvider>
           </SyncProvider>
+          </SessionActivityBoundary>
         </SessionTimeoutProvider>
       </AuthProvider>
     </GestureHandlerRootView>

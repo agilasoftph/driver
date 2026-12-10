@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityInd
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { configureFrappeApi, testConnection, getLinkedDriver } from "@/lib/frappe-api";
+import { clearFrappeApi, configureFrappeApi, testConnection, getLinkedDriver } from "@/lib/frappe-api";
 import { addProfile } from "@/lib/profile-manager";
 import { useAuth } from "@/lib/auth-context";
 
@@ -41,7 +41,10 @@ export default function LoginScreen() {
       setStep(2);
     } catch (err: any) {
       Alert.alert("Connection Failed", err.message || "Could not connect to server.");
-    } finally { setLoading(false); }
+    } finally {
+      clearFrappeApi();
+      setLoading(false);
+    }
   };
 
   const handleSave = async () => {
