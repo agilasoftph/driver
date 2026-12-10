@@ -5,37 +5,34 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useAuth } from "@/lib/auth-context";
 import { useSessionTimeout } from "@/lib/session-timeout";
-import { authenticateWithBiometric } from "@/lib/profile-manager";
-import type { DriverProfile } from "@/lib/types";
+import type { ProfileSummary } from "@/lib/types";
 
 export default function ProfilePickerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profiles, unlockProfile, reloadProfiles } = useAuth();
+  const { profiles, unlockWithSecret, unlockWithBiometric, reloadProfiles } = useAuth();
   const { resetTimer } = useSessionTimeout();
-  const [pinTarget, setPinTarget] = useState<DriverProfile | null>(null);
+  const [pinTarget, setPinTarget] = useState<ProfileSummary | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
 
   useEffect(() => { reloadProfiles(); }, [reloadProfiles]);
 
-  const handleProfileTap = useCallback(async (profile: DriverProfile) => {
-    if (profile.useBiometric) {
-      const success = await authenticateWithBiometric();
-      if (success) { unlockProfile(profile); resetTimer(); router.replace("/(tabs)"); return; }
+  const handleProfileTap = useCallback(async (profile: ProfileSummary) => {
+    if (profile.useBiometric && await unlockWithBiometric(profile.id)) {
+      resetTimer(); router.replace("/(tabs)"); return;
     }
-    if (profile.pin) { setPinTarget(profile); setPinInput(""); setPinError(""); return; }
-    unlockProfile(profile); resetTimer(); router.replace("/(tabs)");
-  }, [unlockProfile, resetTimer, router]);
+    setPinTarget(profile); setPinInput(""); setPinError("");
+  }, [unlockWithBiometric, resetTimer, router]);
 
-  const handlePinSubmit = useCallback(() => {
+  const handlePinSubmit = useCallback(async () => {
     if (!pinTarget) return;
-    if (pinInput === pinTarget.pin) {
-      unlockProfile(pinTarget); resetTimer(); setPinTarget(null); router.replace("/(tabs)");
-    } else { setPinError("Incorrect PIN"); setPinInput(""); }
-  }, [pinInput, pinTarget, unlockProfile, resetTimer, router]);
+    if (await unlockWithSecret(pinTarget.id, pinInput)) {
+      resetTimer(); setPinTarget(null); router.replace("/(tabs)");
+    } else { setPinError(pinTarget.hasPin ? "Incorrect PIN" : "Incorrect API Secret"); setPinInput(""); }
+  }, [pinInput, pinTarget, unlockWithSecret, resetTimer, router]);
 
-  const renderProfile = ({ item }: { item: DriverProfile }) => (
+  const renderProfile = ({ item }: { item: ProfileSummary }) => (
     <TouchableOpacity style={st.profileCard} onPress={() => handleProfileTap(item)} activeOpacity={0.7}>
       <View style={[st.avatar, { backgroundColor: item.avatarColor }]}>
         <Text style={st.avatarText}>{(item.fullName || item.userName).charAt(0).toUpperCase()}</Text>
@@ -64,22 +61,27 @@ export default function ProfilePickerScreen() {
             <TouchableOpacity onPress={() => setPinTarget(null)} style={st.pinBack}>
               <MaterialIcons name="arrow-back" size={24} color="#fff" />
             </TouchableOpacity>
-            <Text style={st.pinTitle}>Enter PIN</Text>
+            <Text style={st.pinTitle}>{pinTarget.hasPin ? "Enter PIN" : "Enter API Secret"}</Text>
           </View>
           <View style={st.pinBody}>
             <View style={[st.pinAvatar, { backgroundColor: pinTarget.avatarColor }]}>
               <Text style={st.pinAvatarText}>{(pinTarget.fullName || pinTarget.userName).charAt(0).toUpperCase()}</Text>
             </View>
             <Text style={st.pinName}>{pinTarget.fullName}</Text>
+            {pinTarget.hasPin ? null : (
+              <Text style={st.pinHint}>No PIN is set for this profile. Enter its API Secret, then set a PIN in Settings.</Text>
+            )}
             <TextInput
-              style={st.pinInput}
+              style={pinTarget.hasPin ? st.pinInput : [st.pinInput, st.secretInput]}
               value={pinInput}
               onChangeText={setPinInput}
-              placeholder="Enter PIN"
+              placeholder={pinTarget.hasPin ? "Enter PIN" : "API Secret"}
               placeholderTextColor="#999"
               secureTextEntry
-              keyboardType="number-pad"
-              maxLength={6}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType={pinTarget.hasPin ? "number-pad" : "default"}
+              maxLength={pinTarget.hasPin ? 6 : undefined}
               autoFocus
               returnKeyType="done"
               onSubmitEditing={handlePinSubmit}
@@ -145,6 +147,8 @@ const st = StyleSheet.create({
   pinAvatarText: { fontSize: 28, fontWeight: "700", color: "#fff" },
   pinName: { fontSize: 18, fontWeight: "600", color: "#1A1A1A", marginBottom: 24 },
   pinInput: { width: "100%", height: 52, backgroundColor: "#fff", borderRadius: 12, paddingHorizontal: 16, fontSize: 24, textAlign: "center", letterSpacing: 8, borderWidth: 1, borderColor: "#E5E5EA" },
+  pinHint: { fontSize: 14, color: "#8E8E93", textAlign: "center", marginBottom: 16 },
+  secretInput: { fontSize: 16, letterSpacing: 0 },
   pinErrorText: { color: "#FF3B30", fontSize: 14, marginTop: 8 },
   pinBtn: { marginTop: 24, backgroundColor: "#3478C6", paddingVertical: 14, paddingHorizontal: 48, borderRadius: 12 },
   pinBtnText: { color: "#fff", fontSize: 16, fontWeight: "700" },
