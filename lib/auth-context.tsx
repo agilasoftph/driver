@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AuthState, DriverProfile } from "./types";
 import { configureFrappeApi } from "./frappe-api";
+import { setOfflineSession } from "./offline-store";
 import { getProfiles, saveProfiles, removeProfile as removeProfileFromStorage } from "./profile-manager";
 
 const ACTIVE_PROFILE_KEY = "active_profile_id";
@@ -50,10 +51,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setActiveProfile(profile);
     setIsUnlocked(true);
     configureFrappeApi(profile.siteUrl, profile.apiKey, profile.apiSecret);
+    setOfflineSession({
+      profileId: profile.id,
+      api: { siteUrl: profile.siteUrl, apiKey: profile.apiKey, apiSecret: profile.apiSecret },
+    });
     AsyncStorage.setItem(ACTIVE_PROFILE_KEY, profile.id);
   }, []);
 
   const lockProfile = useCallback(() => {
+    setOfflineSession(null);
+    configureFrappeApi("", "", "");
     setIsUnlocked(false);
     setActiveProfile(null);
     AsyncStorage.removeItem(ACTIVE_PROFILE_KEY);
@@ -79,6 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (idx >= 0) { all[idx] = updated; await saveProfiles(all); }
     setActiveProfile(updated);
     configureFrappeApi(siteUrl, apiKey, apiSecret);
+    setOfflineSession({ profileId: activeProfile.id, api: { siteUrl, apiKey, apiSecret } });
     await reloadProfiles();
   }, [activeProfile, reloadProfiles]);
 

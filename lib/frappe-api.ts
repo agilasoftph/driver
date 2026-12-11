@@ -3,6 +3,12 @@
  */
 import type { RunSheet, RunSheetBundle, TransportLeg } from "./types";
 
+export interface FrappeConfig {
+  siteUrl: string;
+  apiKey: string;
+  apiSecret: string;
+}
+
 let _siteUrl = "";
 let _apiKey = "";
 let _apiSecret = "";
@@ -13,32 +19,40 @@ export function configureFrappeApi(siteUrl: string, apiKey: string, apiSecret: s
   _apiSecret = apiSecret;
 }
 
-export function getFrappeConfig() {
+export function getFrappeConfig(): FrappeConfig {
   return { siteUrl: _siteUrl, apiKey: _apiKey, apiSecret: _apiSecret };
 }
 
-function headers(): Record<string, string> {
-  return { Authorization: `token ${_apiKey}:${_apiSecret}`, "Content-Type": "application/json" };
+function baseUrl(config: FrappeConfig): string {
+  return config.siteUrl.replace(/\/+$/, "");
 }
 
-async function frappeGet<T>(endpoint: string, params?: Record<string, string>): Promise<T> {
-  const url = new URL(`${_siteUrl}${endpoint}`);
+function authHeader(config: FrappeConfig): string {
+  return `token ${config.apiKey}:${config.apiSecret}`;
+}
+
+function headers(config: FrappeConfig): Record<string, string> {
+  return { Authorization: authHeader(config), "Content-Type": "application/json" };
+}
+
+async function frappeGet<T>(endpoint: string, params?: Record<string, string>, config: FrappeConfig = getFrappeConfig()): Promise<T> {
+  const url = new URL(`${baseUrl(config)}${endpoint}`);
   if (params) Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res = await fetch(url.toString(), { headers: headers() });
+  const res = await fetch(url.toString(), { headers: headers(config) });
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
   return json.data ?? json.message ?? json;
 }
 
-async function frappePut<T>(endpoint: string, body: any): Promise<T> {
-  const res = await fetch(`${_siteUrl}${endpoint}`, { method: "PUT", headers: headers(), body: JSON.stringify(body) });
+async function frappePut<T>(endpoint: string, body: any, config: FrappeConfig = getFrappeConfig()): Promise<T> {
+  const res = await fetch(`${baseUrl(config)}${endpoint}`, { method: "PUT", headers: headers(config), body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
   return json.data ?? json;
 }
 
-async function frappePost<T>(endpoint: string, body: any): Promise<T> {
-  const res = await fetch(`${_siteUrl}${endpoint}`, { method: "POST", headers: headers(), body: JSON.stringify(body) });
+async function frappePost<T>(endpoint: string, body: any, config: FrappeConfig = getFrappeConfig()): Promise<T> {
+  const res = await fetch(`${baseUrl(config)}${endpoint}`, { method: "POST", headers: headers(config), body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`Frappe API error: ${res.status} ${res.statusText}`);
   const json = await res.json();
   return json.data ?? json;
@@ -70,7 +84,7 @@ export async function getLinkedDriver(userName: string): Promise<{ driverName: s
 
 const runSheetFields = ["name", "status", "driver", "driver_name", "posting_date", "route", "vehicle", "modified"];
 
-export async function fetchRunSheets(driverId?: string): Promise<RunSheet[]> {
+export async function fetchRunSheets(driverId?: string, config: FrappeConfig = getFrappeConfig()): Promise<RunSheet[]> {
   const filters: any[] = [];
   if (driverId) filters.push(["driver", "=", driverId]);
   const data = await frappeGet<any[]>("/api/resource/Transport Run Sheet", {
@@ -78,7 +92,7 @@ export async function fetchRunSheets(driverId?: string): Promise<RunSheet[]> {
     fields: JSON.stringify(runSheetFields),
     order_by: "posting_date desc, modified desc",
     limit_page_length: "100",
-  });
+  }, config);
   return (Array.isArray(data) ? data : []).map((d: any) => ({
     name: d.name, status: d.status || "Draft", driver: d.driver || "",
     driver_name: d.driver_name || "", posting_date: d.posting_date || "",
@@ -96,8 +110,8 @@ const legsFields = [
   "cargo_description", "weight", "volume", "reference_number",
 ];
 
-export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle> {
-  const doc = await frappeGet<any>(`/api/resource/Transport Run Sheet/${name}`);
+export async function fetchRunSheetBundle(name: string, config: FrappeConfig = getFrappeConfig()): Promise<RunSheetBundle> {
+  const doc = await frappeGet<any>(`/api/resource/Transport Run Sheet/${name}`, undefined, config);
   const runSheet: RunSheet = {
     name: doc.name, status: doc.status || "Draft", driver: doc.driver || "",
     driver_name: doc.driver_name || "", posting_date: doc.posting_date || "",
@@ -108,7 +122,7 @@ export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle>
     fields: JSON.stringify(legsFields),
     order_by: "idx asc",
     limit_page_length: "200",
-  });
+  }, config);
   const legs: TransportLeg[] = (Array.isArray(legsRaw) ? legsRaw : []).map((l: any) => ({
     name: l.name, parent: l.parent, idx: l.idx || 0, status: l.status || "",
     transport_job: l.transport_job || "", facility_from: l.facility_from || "",
@@ -128,15 +142,15 @@ export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle>
   return { doc: runSheet, legs };
 }
 
-export async function updateLegFields(legName: string, changes: Partial<TransportLeg>): Promise<void> {
-  await frappePut(`/api/resource/Transport Leg/${legName}`, changes);
+export async function updateLegFields(legName: string, changes: Partial<TransportLeg>, config: FrappeConfig = getFrappeConfig()): Promise<void> {
+  await frappePut(`/api/resource/Transport Leg/${legName}`, changes, config);
 }
 
-export async function updateRunSheetStatus(name: string, status: string): Promise<void> {
-  await frappePut(`/api/resource/Transport Run Sheet/${name}`, { status });
+export async function updateRunSheetStatus(name: string, status: string, config: FrappeConfig = getFrappeConfig()): Promise<void> {
+  await frappePut(`/api/resource/Transport Run Sheet/${name}`, { status }, config);
 }
 
-export async function uploadFile(fileUri: string, doctype: string, docname: string, fieldname: string): Promise<string> {
+export async function uploadFile(fileUri: string, doctype: string, docname: string, fieldname: string, config: FrappeConfig = getFrappeConfig()): Promise<string> {
   const formData = new FormData();
   const filename = fileUri.split("/").pop() || "file.jpg";
   formData.append("file", { uri: fileUri, name: filename, type: "image/jpeg" } as any);
@@ -144,9 +158,9 @@ export async function uploadFile(fileUri: string, doctype: string, docname: stri
   formData.append("docname", docname);
   formData.append("fieldname", fieldname);
   formData.append("is_private", "1");
-  const res = await fetch(`${_siteUrl}/api/method/upload_file`, {
+  const res = await fetch(`${baseUrl(config)}/api/method/upload_file`, {
     method: "POST",
-    headers: { Authorization: `token ${_apiKey}:${_apiSecret}` },
+    headers: { Authorization: authHeader(config) },
     body: formData,
   });
   if (!res.ok) throw new Error(`Upload failed: ${res.status}`);

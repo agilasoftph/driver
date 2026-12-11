@@ -66,7 +66,8 @@ describe("Offline Store", () => {
   });
 
   it("should add and retrieve pending changes", async () => {
-    const { addPendingChange, getPendingChanges } = await import("../lib/offline-store");
+    const { addPendingChange, getPendingChanges, setOfflineSession } = await import("../lib/offline-store");
+    setOfflineSession({ profileId: "profile-1", api: { siteUrl: "https://erp.example", apiKey: "placeholder", apiSecret: "placeholder" } });
     await addPendingChange({
       id: "change-1",
       legName: "TL-00001",

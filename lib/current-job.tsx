@@ -1,7 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-
-const CURRENT_JOB_KEY = "current_job_id";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "./auth-context";
+import { getStoredCurrentJob, setStoredCurrentJob } from "./offline-store";
 
 interface CurrentJobContextValue {
   currentJobId: string | null;
@@ -11,17 +10,27 @@ interface CurrentJobContextValue {
 const CurrentJobContext = createContext<CurrentJobContextValue | null>(null);
 
 export function CurrentJobProvider({ children }: { children: React.ReactNode }) {
-  const [currentJobId, setCurrentJobId] = useState<string | null>(null);
+  const { activeProfile } = useAuth();
+  const profileId = activeProfile?.id ?? null;
+  const [job, setJob] = useState<{ profileId: string | null; id: string | null }>({ profileId: null, id: null });
+  const profileRef = useRef<string | null>(profileId);
+  profileRef.current = profileId;
 
   useEffect(() => {
-    AsyncStorage.getItem(CURRENT_JOB_KEY).then((id) => { if (id) setCurrentJobId(id); });
-  }, []);
+    setJob({ profileId, id: null });
+    if (!profileId) return;
+    getStoredCurrentJob(profileId).then((id) => {
+      if (profileRef.current === profileId) setJob({ profileId, id });
+    });
+  }, [profileId]);
 
   const setCurrentJob = useCallback(async (id: string | null) => {
-    setCurrentJobId(id);
-    if (id) await AsyncStorage.setItem(CURRENT_JOB_KEY, id);
-    else await AsyncStorage.removeItem(CURRENT_JOB_KEY);
-  }, []);
+    if (!profileId) return;
+    if (profileRef.current === profileId) setJob({ profileId, id });
+    await setStoredCurrentJob(profileId, id);
+  }, [profileId]);
+
+  const currentJobId = job.profileId === profileId ? job.id : null;
 
   return (
     <CurrentJobContext.Provider value={{ currentJobId, setCurrentJob }}>
