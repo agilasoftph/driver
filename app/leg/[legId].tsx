@@ -3,8 +3,8 @@ import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, Alert,
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { getCachedBundle, applyLocalChange, addPendingChange } from "@/lib/offline-store";
-import { updateLegFields } from "@/lib/frappe-api";
+import { findCachedLegForActiveDriver, applyLocalChange, addPendingChange } from "@/lib/offline-store";
+import { updateLegFields, RunSheetAccessError } from "@/lib/frappe-api";
 import { useLocationCapture } from "@/hooks/use-location";
 import { useSync } from "@/lib/sync-context";
 import type { TransportLeg, RunSheetBundle } from "@/lib/types";
@@ -34,16 +34,8 @@ export default function LegDetailScreen() {
 
   const loadData = useCallback(async () => {
     if (!legId) return;
-    // Find the leg in cached bundles
-    const keys = await (await import("@react-native-async-storage/async-storage")).default.getAllKeys();
-    for (const key of keys) {
-      if (!key.startsWith("offline_bundle_")) continue;
-      const raw = await (await import("@react-native-async-storage/async-storage")).default.getItem(key);
-      if (!raw) continue;
-      const b: RunSheetBundle = JSON.parse(raw);
-      const found = b.legs.find((l) => l.name === legId);
-      if (found) { setBundle(b); setLeg(found); initFields(found); break; }
-    }
+    const found = await findCachedLegForActiveDriver(legId);
+    if (found) { setBundle(found.bundle); setLeg(found.leg); initFields(found.leg); }
   }, [legId]);
 
   const initFields = (l: TransportLeg) => {
@@ -102,7 +94,8 @@ export default function LegDetailScreen() {
       await updateLegFields(leg.name, changes);
       await applyLocalChange(bundle.doc.name, leg.name, changes);
       Alert.alert("Saved", "Leg updated successfully.");
-    } catch {
+    } catch (err) {
+      if (err instanceof RunSheetAccessError) { Alert.alert("Not allowed", err.message); return; }
       await addPendingChange({
         id: `${leg.name}_${Date.now()}`,
         legName: leg.name,

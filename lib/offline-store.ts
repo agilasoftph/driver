@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { RunSheet, RunSheetBundle, TransportLeg, PendingChange, PendingStatusChange } from "./types";
-import { fetchRunSheets, fetchRunSheetBundle } from "./frappe-api";
+import { fetchRunSheets, fetchRunSheetBundle, getActiveDriverId, RunSheetAccessError } from "./frappe-api";
 
 const KEYS = {
   runSheets: "offline_run_sheets",
@@ -20,7 +20,8 @@ export async function cacheRunSheets(sheets: RunSheet[]): Promise<void> {
 }
 
 export async function refreshRunSheets(driverId?: string): Promise<RunSheet[]> {
-  const sheets = await fetchRunSheets(driverId);
+  if (!driverId) throw new RunSheetAccessError("No active driver profile");
+  const sheets = (await fetchRunSheets(driverId)).filter((s) => s.driver === driverId);
   await cacheRunSheets(sheets);
   return sheets;
 }
@@ -32,6 +33,35 @@ export async function getCachedBundle(name: string): Promise<RunSheetBundle | nu
 
 export async function cacheBundle(name: string, bundle: RunSheetBundle): Promise<void> {
   await AsyncStorage.setItem(KEYS.bundlePrefix + name, JSON.stringify(bundle));
+}
+
+/** Returns the cached bundle only if it is the named run sheet and is assigned to the active driver. */
+async function getOwnedCachedBundle(runSheetName: string): Promise<RunSheetBundle> {
+  const driverId = await getActiveDriverId();
+  const bundle = runSheetName ? await getCachedBundle(runSheetName) : null;
+  if (!driverId || !bundle || bundle.doc?.name !== runSheetName || bundle.doc.driver !== driverId) {
+    throw new RunSheetAccessError(`Run sheet ${runSheetName} is not assigned to the active driver`);
+  }
+  return bundle;
+}
+
+export async function getCachedBundleForActiveDriver(name: string): Promise<RunSheetBundle | null> {
+  try {
+    return await getOwnedCachedBundle(name);
+  } catch {
+    return null;
+  }
+}
+
+export async function findCachedLegForActiveDriver(legName: string): Promise<{ bundle: RunSheetBundle; leg: TransportLeg } | null> {
+  const keys = await AsyncStorage.getAllKeys();
+  for (const key of keys) {
+    if (!key.startsWith(KEYS.bundlePrefix)) continue;
+    const bundle = await getCachedBundleForActiveDriver(key.slice(KEYS.bundlePrefix.length));
+    const leg = bundle?.legs.find((l) => l.name === legName);
+    if (bundle && leg) return { bundle, leg };
+  }
+  return null;
 }
 
 export async function refreshBundle(name: string): Promise<RunSheetBundle> {
@@ -46,6 +76,10 @@ export async function getPendingChanges(): Promise<PendingChange[]> {
 }
 
 export async function addPendingChange(change: PendingChange): Promise<void> {
+  const bundle = await getOwnedCachedBundle(change.runSheetName);
+  if (!bundle.legs.some((l) => l.name === change.legName)) {
+    throw new RunSheetAccessError(`Stop ${change.legName} is not on run sheet ${change.runSheetName}`);
+  }
   const existing = await getPendingChanges();
   existing.push(change);
   await AsyncStorage.setItem(KEYS.pending, JSON.stringify(existing));
@@ -62,8 +96,7 @@ export async function clearSyncedChanges(): Promise<void> {
 }
 
 export async function applyLocalChange(runSheetName: string, legName: string, changes: Partial<TransportLeg>): Promise<void> {
-  const bundle = await getCachedBundle(runSheetName);
-  if (!bundle) return;
+  const bundle = await getOwnedCachedBundle(runSheetName);
   const legIdx = bundle.legs.findIndex((l) => l.name === legName);
   if (legIdx >= 0) {
     bundle.legs[legIdx] = { ...bundle.legs[legIdx], ...changes };
@@ -77,6 +110,7 @@ export async function getPendingStatusChanges(): Promise<PendingStatusChange[]> 
 }
 
 export async function addPendingStatusChange(change: PendingStatusChange): Promise<void> {
+  await getOwnedCachedBundle(change.runSheetName);
   const existing = await getPendingStatusChanges();
   const idx = existing.findIndex((c) => c.runSheetName === change.runSheetName);
   if (idx >= 0) existing[idx] = change;
@@ -90,11 +124,12 @@ export async function removePendingStatusChange(runSheetName: string): Promise<v
 }
 
 export async function applyLocalStatusChange(runSheetName: string, newStatus: string): Promise<void> {
+  const bundle = await getOwnedCachedBundle(runSheetName);
   const sheets = await getCachedRunSheets();
   const sheetIdx = sheets.findIndex((s) => s.name === runSheetName);
   if (sheetIdx >= 0) { sheets[sheetIdx].status = newStatus; await cacheRunSheets(sheets); }
-  const bundle = await getCachedBundle(runSheetName);
-  if (bundle) { bundle.doc.status = newStatus; await cacheBundle(runSheetName, bundle); }
+  bundle.doc.status = newStatus;
+  await cacheBundle(runSheetName, bundle);
 }
 
 export async function syncPendingChanges(): Promise<number> {

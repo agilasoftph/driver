@@ -1,7 +1,13 @@
 /**
  * Frappe API client for the Driver app.
  */
-import type { RunSheet, RunSheetBundle, TransportLeg } from "./types";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { DriverProfile, RunSheet, RunSheetBundle, TransportLeg } from "./types";
+
+const ACTIVE_PROFILE_KEY = "active_profile_id";
+const PROFILES_KEY = "driver_profiles";
+const RUN_SHEET_DOCTYPE = "Transport Run Sheet";
+const LEG_DOCTYPE = "Transport Leg";
 
 let _siteUrl = "";
 let _apiKey = "";
@@ -96,20 +102,103 @@ const legsFields = [
   "cargo_description", "weight", "volume", "reference_number",
 ];
 
+export class RunSheetAccessError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RunSheetAccessError";
+  }
+}
+
+function docPath(doctype: string, name: string): string {
+  return `/api/resource/${doctype}/${encodeURIComponent(name)}`;
+}
+
+export async function getActiveDriverId(): Promise<string> {
+  const [activeId, rawProfiles] = await Promise.all([
+    AsyncStorage.getItem(ACTIVE_PROFILE_KEY),
+    AsyncStorage.getItem(PROFILES_KEY),
+  ]);
+  if (!activeId || !rawProfiles) return "";
+  try {
+    const profiles = JSON.parse(rawProfiles) as DriverProfile[];
+    return profiles.find((p) => p.id === activeId)?.driverId || "";
+  } catch {
+    return "";
+  }
+}
+
+async function requireActiveDriverId(): Promise<string> {
+  const driverId = await getActiveDriverId();
+  if (!driverId) throw new RunSheetAccessError("No active driver profile");
+  return driverId;
+}
+
+interface AuthorizedRunSheet {
+  name: string;
+  driver: string;
+  modified: string;
+  doc: any;
+}
+
+/** Loads a run sheet and refuses it unless it is assigned to the active driver. */
+async function authorizeRunSheet(name: string): Promise<AuthorizedRunSheet> {
+  const driverId = await requireActiveDriverId();
+  if (!name) throw new RunSheetAccessError("Missing run sheet name");
+  const doc = await frappeGet<any>(docPath(RUN_SHEET_DOCTYPE, name));
+  if (!doc || doc.name !== name || !doc.driver || doc.driver !== driverId) {
+    throw new RunSheetAccessError(`Run sheet ${name} is not assigned to the active driver`);
+  }
+  return { name: doc.name, driver: doc.driver, modified: doc.modified || "", doc };
+}
+
+/** Refuses to continue if the authorized run sheet or the active driver changed since authorization. */
+async function assertRunSheetUnchanged(authorized: AuthorizedRunSheet): Promise<void> {
+  const driverId = await getActiveDriverId();
+  const current = await frappeGet<any>(docPath(RUN_SHEET_DOCTYPE, authorized.name));
+  if (
+    !current ||
+    current.name !== authorized.name ||
+    current.driver !== authorized.driver ||
+    driverId !== authorized.driver ||
+    (current.modified || "") !== authorized.modified
+  ) {
+    throw new RunSheetAccessError(`Run sheet ${authorized.name} changed after authorization`);
+  }
+}
+
+interface AuthorizedLeg {
+  name: string;
+  modified: string;
+  runSheet: AuthorizedRunSheet;
+}
+
+/** Loads a stop, resolves its parent run sheet, and refuses unless that run sheet belongs to the active driver. */
+async function authorizeLeg(legName: string): Promise<AuthorizedLeg> {
+  await requireActiveDriverId();
+  if (!legName) throw new RunSheetAccessError("Missing stop name");
+  const leg = await frappeGet<any>(docPath(LEG_DOCTYPE, legName));
+  if (!leg || leg.name !== legName || !leg.parent || (leg.parenttype && leg.parenttype !== RUN_SHEET_DOCTYPE)) {
+    throw new RunSheetAccessError(`Stop ${legName} does not belong to a run sheet`);
+  }
+  const runSheet = await authorizeRunSheet(leg.parent);
+  return { name: leg.name, modified: leg.modified || "", runSheet };
+}
+
 export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle> {
-  const doc = await frappeGet<any>(`/api/resource/Transport Run Sheet/${name}`);
+  const { doc } = await authorizeRunSheet(name);
   const runSheet: RunSheet = {
     name: doc.name, status: doc.status || "Draft", driver: doc.driver || "",
     driver_name: doc.driver_name || "", posting_date: doc.posting_date || "",
     route: doc.route || "", vehicle: doc.vehicle || "", modified: doc.modified || "",
   };
-  const legsRaw = await frappeGet<any[]>("/api/resource/Transport Leg", {
-    filters: JSON.stringify([["parent", "=", name]]),
+  const legsRaw = await frappeGet<any[]>(`/api/resource/${LEG_DOCTYPE}`, {
+    filters: JSON.stringify([["parent", "=", runSheet.name]]),
     fields: JSON.stringify(legsFields),
     order_by: "idx asc",
     limit_page_length: "200",
   });
-  const legs: TransportLeg[] = (Array.isArray(legsRaw) ? legsRaw : []).map((l: any) => ({
+  const legRows = (Array.isArray(legsRaw) ? legsRaw : []).filter((l: any) => l.parent === runSheet.name);
+  const legs: TransportLeg[] = legRows.map((l: any) => ({
     name: l.name, parent: l.parent, idx: l.idx || 0, status: l.status || "",
     transport_job: l.transport_job || "", facility_from: l.facility_from || "",
     facility_to: l.facility_to || "", pick_address: l.pick_address || "",
@@ -128,20 +217,42 @@ export async function fetchRunSheetBundle(name: string): Promise<RunSheetBundle>
   return { doc: runSheet, legs };
 }
 
+// Sending the authorized `modified` makes Frappe reject the save if the record changed since it was read.
+function versioned(body: Record<string, unknown>, modified: string): Record<string, unknown> {
+  const { name: _name, parent: _parent, parenttype: _parenttype, parentfield: _parentfield, modified: _modified, ...rest } = body;
+  return modified ? { ...rest, modified } : rest;
+}
+
 export async function updateLegFields(legName: string, changes: Partial<TransportLeg>): Promise<void> {
-  await frappePut(`/api/resource/Transport Leg/${legName}`, changes);
+  const leg = await authorizeLeg(legName);
+  await assertRunSheetUnchanged(leg.runSheet);
+  await frappePut(docPath(LEG_DOCTYPE, leg.name), versioned(changes, leg.modified));
 }
 
 export async function updateRunSheetStatus(name: string, status: string): Promise<void> {
-  await frappePut(`/api/resource/Transport Run Sheet/${name}`, { status });
+  const runSheet = await authorizeRunSheet(name);
+  await assertRunSheetUnchanged(runSheet);
+  await frappePut(docPath(RUN_SHEET_DOCTYPE, runSheet.name), versioned({ status }, runSheet.modified));
 }
 
 export async function uploadFile(fileUri: string, doctype: string, docname: string, fieldname: string): Promise<string> {
+  let target: string;
+  if (doctype === LEG_DOCTYPE) {
+    const leg = await authorizeLeg(docname);
+    await assertRunSheetUnchanged(leg.runSheet);
+    target = leg.name;
+  } else if (doctype === RUN_SHEET_DOCTYPE) {
+    const runSheet = await authorizeRunSheet(docname);
+    await assertRunSheetUnchanged(runSheet);
+    target = runSheet.name;
+  } else {
+    throw new RunSheetAccessError(`Uploads to ${doctype} are not allowed`);
+  }
   const formData = new FormData();
   const filename = fileUri.split("/").pop() || "file.jpg";
   formData.append("file", { uri: fileUri, name: filename, type: "image/jpeg" } as any);
   formData.append("doctype", doctype);
-  formData.append("docname", docname);
+  formData.append("docname", target);
   formData.append("fieldname", fieldname);
   formData.append("is_private", "1");
   const res = await fetch(`${_siteUrl}/api/method/upload_file`, {
