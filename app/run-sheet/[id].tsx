@@ -3,8 +3,8 @@ import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, 
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { getCachedBundle, refreshBundle, applyLocalStatusChange, addPendingStatusChange } from "@/lib/offline-store";
-import { updateRunSheetStatus } from "@/lib/frappe-api";
+import { getCachedBundleForActiveDriver, refreshBundle, applyLocalStatusChange, addPendingStatusChange } from "@/lib/offline-store";
+import { updateRunSheetStatus, RunSheetAccessError } from "@/lib/frappe-api";
 import { useCurrentJob } from "@/lib/current-job";
 import { useSync } from "@/lib/sync-context";
 import { StatusBadge } from "@/components/status-badge";
@@ -22,7 +22,7 @@ export default function RunSheetDetailScreen() {
 
   const loadData = useCallback(async () => {
     if (!id) return;
-    const cached = await getCachedBundle(id);
+    const cached = await getCachedBundleForActiveDriver(id);
     if (cached) setBundle(cached);
     try { const fresh = await refreshBundle(id); setBundle(fresh); } catch { /* use cached */ }
   }, [id]);
@@ -36,7 +36,8 @@ export default function RunSheetDetailScreen() {
       await updateRunSheetStatus(id, newStatus);
       await applyLocalStatusChange(id, newStatus);
       await loadData();
-    } catch {
+    } catch (err) {
+      if (err instanceof RunSheetAccessError) { Alert.alert("Not allowed", err.message); return; }
       await addPendingStatusChange({ runSheetName: id, status: newStatus, timestamp: new Date().toISOString() });
       await applyLocalStatusChange(id, newStatus);
       await loadData();

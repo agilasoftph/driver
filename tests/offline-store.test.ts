@@ -67,6 +67,12 @@ describe("Offline Store", () => {
 
   it("should add and retrieve pending changes", async () => {
     const { addPendingChange, getPendingChanges } = await import("../lib/offline-store");
+    mockStorage.driver_profiles = JSON.stringify([{ id: "profile-1", driverId: "DRV-001" }]);
+    mockStorage.active_profile_id = "profile-1";
+    mockStorage["offline_bundle_RS-00001"] = JSON.stringify({
+      doc: { name: "RS-00001", driver: "DRV-001", status: "Dispatched" },
+      legs: [{ name: "TL-00001", parent: "RS-00001" }],
+    });
     await addPendingChange({
       id: "change-1",
       legName: "TL-00001",

@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useCurrentJob } from "@/lib/current-job";
 import { useSync } from "@/lib/sync-context";
 import { useShiftLog, formatDurationShort } from "@/lib/shift-log";
-import { getCachedBundle, refreshBundle } from "@/lib/offline-store";
+import { getCachedBundleForActiveDriver, refreshBundle } from "@/lib/offline-store";
 import { updateRunSheetStatus } from "@/lib/frappe-api";
 import { ConnectivityBanner } from "@/components/connectivity-banner";
 import { StatusBadge } from "@/components/status-badge";
@@ -30,7 +30,7 @@ export default function CurrentJobTab() {
 
   const loadData = useCallback(async () => {
     if (!currentJobId) { setBundle(null); return; }
-    const cached = await getCachedBundle(currentJobId);
+    const cached = await getCachedBundleForActiveDriver(currentJobId);
     if (cached) setBundle(cached);
     try {
       const fresh = await refreshBundle(currentJobId);
